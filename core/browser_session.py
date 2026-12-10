@@ -33,6 +33,39 @@ class BrowserSession:
             raise RuntimeError("Falta Playwright: pip install playwright") from exc
         self._playwright = await async_playwright().start()
 
+    async def _launch(self, profile: str, headless: bool, channel: str):
+        """Abre el contexto persistente probando Edge, Chrome y Chromium.
+
+        En Windows suele estar Edge; en macOS/Linux, Chrome o el Chromium que
+        instala Playwright. Así el mismo motor funciona en los tres sistemas.
+        """
+        candidates: list[str | None] = []
+        for value in (channel or None, "chrome", None):
+            if value not in candidates:
+                candidates.append(value)
+        last: Exception | None = None
+        for value in candidates:
+            try:
+                context = await self._playwright.chromium.launch_persistent_context(
+                    user_data_dir=profile,
+                    headless=headless,
+                    channel=value,
+                    viewport={"width": 1400, "height": 900},
+                    args=["--no-first-run", "--no-default-browser-check", "--disable-gpu"],
+                )
+            except Exception as exc:
+                last = exc
+                if value:
+                    self.log(f"[navegador] No se pudo abrir con {value}: {exc}")
+                continue
+            if value != (channel or None):
+                self.log(f"[navegador] Usando {value or 'Chromium de Playwright'}")
+            return context
+        raise RuntimeError(
+            "No se pudo abrir el navegador. Instala Edge o Chrome, o ejecuta "
+            "'playwright install chromium'."
+        ) from last
+
     async def _ensure_page(
         self,
         platform: str,
@@ -68,13 +101,7 @@ class BrowserSession:
 
         spare = None
         if context is None:
-            context = await self._playwright.chromium.launch_persistent_context(
-                user_data_dir=profile,
-                headless=headless,
-                channel=channel or None,
-                viewport={"width": 1400, "height": 900},
-                args=["--no-first-run", "--no-default-browser-check", "--disable-gpu"],
-            )
+            context = await self._launch(profile, headless, channel)
             self._contexts[profile] = context
             self._modes[profile] = headless
             spare = context.pages[0] if context.pages else None

@@ -3,5 +3,12 @@
   "identifier": "default",
   "description": "Permisos de la ventana principal",
   "windows": ["main"],
-  "permissions": ["core:default", "opener:default", "dialog:default", "notification:default"]
+  "permissions": [
+    "core:default",
+    "opener:default",
+    "dialog:default",
+    "notification:default",
+    "updater:default",
+    "process:allow-restart"
+  ]
 }

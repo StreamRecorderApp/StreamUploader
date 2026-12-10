@@ -1,8 +1,9 @@
 name: Compilar
 
-# Compila el motor (Python) y la app (Tauri/Windows) y deja el instalador .exe.
-# - Con una etiqueta v*: crea un release en borrador con el .exe dentro.
-# - Manualmente: deja el instalador como artefacto del workflow.
+# Compila el motor (Python) y la app (Tauri) para Windows y Linux.
+# - Con una etiqueta v*: deja los instaladores en un release en borrador.
+# - Manualmente: deja los instaladores como artefactos del workflow.
+# El instalador de macOS se compila aparte con scripts/build-macos.sh.
 on:
   push:
     tags: ["v*", "[0-9]*"]
@@ -27,6 +28,10 @@ jobs:
   windows:
     name: Windows (x64)
     runs-on: windows-latest
+    # Los dos sistemas escriben en el mismo borrador: de uno en uno.
+    concurrency:
+      group: release-${{ (github.ref_type == 'tag' && github.ref_name) || inputs.release_tag || github.run_id }}
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
         with:
@@ -75,6 +80,8 @@ jobs:
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           projectPath: app
           tauriScript: npm run tauri
@@ -82,6 +89,8 @@ jobs:
           tagName: ${{ (github.ref_type == 'tag' && github.ref_name) || inputs.release_tag }}
           releaseName: ${{ ((github.ref_type == 'tag' && github.ref_name) || inputs.release_tag) && format('StreamUploader {0}', (github.ref_type == 'tag' && github.ref_name) || inputs.release_tag) || '' }}
           releaseDraft: true
+          retryAttempts: 2
+          updaterJsonPreferNsis: true
           # Una etiqueta con guion (0.2.0-beta.1) es un pre-lanzamiento de prueba
           prerelease: ${{ contains((github.ref_type == 'tag' && github.ref_name) || inputs.release_tag || '', '-') }}
 
@@ -89,5 +98,84 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: instalador-windows
+          path: app/src-tauri/target/release/bundle/
+          if-no-files-found: warn
+
+  linux:
+    name: Linux (x64)
+    runs-on: ubuntu-22.04
+    concurrency:
+      group: release-${{ (github.ref_type == 'tag' && github.ref_name) || inputs.release_tag || github.run_id }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.build_ref || github.ref }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: app/src-tauri
+
+      - name: Dependencias del sistema
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
+            patchelf build-essential curl wget file libxdo-dev libssl-dev
+
+      - name: Dependencias de Python
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pytest pyinstaller
+
+      - name: Pruebas del motor
+        run: python -m pytest -q
+
+      - name: Motor (sidecar) con PyInstaller
+        run: pyinstaller --noconfirm --distpath dist StreamUploaderEngine.spec
+
+      - name: Colocar el motor junto a la app
+        run: |
+          triple=$(rustc -vV | grep '^host: ' | cut -d' ' -f2)
+          mkdir -p app/src-tauri/binaries
+          cp dist/StreamUploaderEngine "app/src-tauri/binaries/StreamUploaderEngine-$triple"
+          ls -la app/src-tauri/binaries
+
+      - name: Dependencias de la app
+        working-directory: app
+        run: npm ci
+
+      - name: Compilar y publicar
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          projectPath: app
+          tauriScript: npm run tauri
+          args: --config src-tauri/tauri.ci.linux.conf.json
+          tagName: ${{ (github.ref_type == 'tag' && github.ref_name) || inputs.release_tag }}
+          releaseName: ${{ ((github.ref_type == 'tag' && github.ref_name) || inputs.release_tag) && format('StreamUploader {0}', (github.ref_type == 'tag' && github.ref_name) || inputs.release_tag) || '' }}
+          releaseDraft: true
+          retryAttempts: 2
+          prerelease: ${{ contains((github.ref_type == 'tag' && github.ref_name) || inputs.release_tag || '', '-') }}
+
+      - name: Guardar instaladores
+        uses: actions/upload-artifact@v4
+        with:
+          name: instalador-linux
           path: app/src-tauri/target/release/bundle/
           if-no-files-found: warn

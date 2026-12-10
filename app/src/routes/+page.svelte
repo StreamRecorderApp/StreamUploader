@@ -1,7 +1,10 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { listen } from "@tauri-apps/api/event";
+  import { getVersion } from "@tauri-apps/api/app";
   import { open } from "@tauri-apps/plugin-dialog";
+  import { check, type Update } from "@tauri-apps/plugin-updater";
+  import { relaunch } from "@tauri-apps/plugin-process";
   import {
     isPermissionGranted,
     requestPermission,
@@ -90,6 +93,14 @@
   let clearing = $state(false);
   let confirmClear = $state(false);
   let clearTimer: ReturnType<typeof setTimeout> | undefined;
+
+  let appVersion = $state("");
+  let updateInfo = $state<{ version: string; body: string; date: string } | null>(null);
+  let updateState = $state<"idle" | "checking" | "downloading" | "installed" | "error">("idle");
+  let updateProgress = $state<number | null>(null);
+  let updateError = $state<string | null>(null);
+  // El objeto Update no se mete en $state: Svelte lo envolvería en un proxy.
+  let pendingUpdate: Update | null = null;
 
   let paths = $state<Record<PathField, string>>({
     watch_dir: "",
@@ -417,6 +428,59 @@
     }
   }
 
+  async function checkUpdate(manual = true): Promise<void> {
+    if (updateState === "checking" || updateState === "downloading") return;
+    updateState = "checking";
+    updateError = null;
+    try {
+      const found = await check();
+      pendingUpdate = found;
+      if (!found) {
+        updateInfo = null;
+        updateState = "idle";
+        if (manual) notice = "Ya tienes la última versión.";
+        return;
+      }
+      updateInfo = {
+        version: found.version,
+        body: found.body ?? "",
+        date: found.date ?? "",
+      };
+      updateState = "idle";
+    } catch (value) {
+      pendingUpdate = null;
+      updateState = "error";
+      // La comprobación automática del arranque no debe molestar si falla.
+      updateError = manual ? describe(value) : null;
+    }
+  }
+
+  async function installUpdate(): Promise<void> {
+    if (!pendingUpdate) return;
+    updateState = "downloading";
+    updateProgress = 0;
+    updateError = null;
+    let downloaded = 0;
+    let total = 0;
+    try {
+      await pendingUpdate.downloadAndInstall((event) => {
+        if (event.event === "Started") {
+          total = event.data.contentLength ?? 0;
+        } else if (event.event === "Progress") {
+          downloaded += event.data.chunkLength;
+          if (total) updateProgress = Math.round((downloaded / total) * 100);
+        } else if (event.event === "Finished") {
+          updateProgress = 100;
+        }
+      });
+      updateState = "installed";
+      notice = "Actualización instalada.";
+    } catch (value) {
+      updateState = "error";
+      updateError = describe(value);
+    }
+  }
+
   async function cancelUpload(): Promise<void> {
     try {
       const snapshot = await api.cancel();
@@ -441,6 +505,8 @@
   onMount(() => {
     initNotifications();
     refresh();
+    getVersion().then((value) => (appVersion = value)).catch(() => {});
+    checkUpdate(false);
 
     const timer = setInterval(refresh, 2000);
     const clock = setInterval(() => (nowTick = Date.now()), 1000);
@@ -867,6 +933,52 @@
           </div>
         </div>
 
+        <div class="sec">Aplicación <span class="line"></span></div>
+        <div class="card stack">
+          <div class="row between">
+            <div>
+              <strong>Versión {appVersion || "…"}</strong>
+              <p class="muted small">Busca e instala actualizaciones desde GitHub.</p>
+            </div>
+            <button
+              class="sm"
+              disabled={updateState === "checking" || updateState === "downloading"}
+              onclick={() => checkUpdate(true)}
+            >
+              {updateState === "checking" ? "Buscando…" : "Buscar actualización"}
+            </button>
+          </div>
+          {#if updateInfo}
+            <div class="update">
+              <div class="row between">
+                <strong>Versión {updateInfo.version} disponible</strong>
+                <span class="muted small">{dateTime(updateInfo.date)}</span>
+              </div>
+              {#if updateInfo.body}
+                <pre class="notes">{updateInfo.body}</pre>
+              {/if}
+              {#if updateState === "downloading"}
+                <div class="bar">
+                  <div class="fill" style:width="{(updateProgress ?? 0)}%"></div>
+                </div>
+                <p class="muted small">
+                  {updateProgress === null ? "Descargando…" : `${updateProgress}%`}
+                </p>
+              {:else if updateState === "installed"}
+                <div class="row between">
+                  <span class="small">Instalada; falta reiniciar.</span>
+                  <button class="primary sm" onclick={() => relaunch()}>Reiniciar ahora</button>
+                </div>
+              {:else}
+                <button class="primary sm" onclick={installUpdate}>Descargar e instalar</button>
+              {/if}
+            </div>
+          {/if}
+          {#if updateError}
+            <p class="upd-error small">{updateError}</p>
+          {/if}
+        </div>
+
         <div class="sec">Plataformas <span class="line"></span></div>
         <div class="card stack">
           {#each platforms as platform (platform.id)}
@@ -1145,6 +1257,27 @@
 
   .danger { color: var(--red); border-color: rgba(255, 90, 105, 0.4); }
   .danger:hover:not(:disabled) { background: rgba(255, 90, 105, 0.12); }
+
+  .update {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--panel-2);
+  }
+
+  .notes {
+    margin: 0;
+    max-height: 120px;
+    overflow: auto;
+    white-space: pre-wrap;
+    font-size: 12px;
+    color: var(--muted);
+  }
+
+  .upd-error { color: var(--red); }
 
   .tbox.scroll { overflow-x: auto; }
 
