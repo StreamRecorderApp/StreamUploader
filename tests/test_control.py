@@ -6,7 +6,7 @@ from core.control import EngineControl
 from core.fingerprint import content_hash
 from core.metadata import Recording
 from core.queue import UploadQueue
-from core.uploaders.base import AUTH, UploadResult
+from core.uploaders.base import AUTH, UploadCancelled, UploadResult
 from core.watcher import Watcher
 from core.worker import UploadWorker, settle_file
 
@@ -196,3 +196,44 @@ def test_worker_does_not_retry_a_permanent_error(tmp_path, monkeypatch):
     asyncio.run(scenario())
     assert queue.stats()["error"] == 1
     assert queue.stats()["pending"] == 0
+
+
+def test_cancel_pauses_the_queue_and_keeps_the_video(tmp_path, monkeypatch):
+    config, watch = make_config(tmp_path)
+    queue = UploadQueue(tmp_path / "data" / "uploads.sqlite3")
+    video = watch / "modelo-Chaturbate-2026-12-07T21_14_08+01_00.mp4"
+    video.write_bytes(b"x" * 10)
+    queue.add(make_recording(video), ["eporner"])
+
+    async def scenario():
+        stop = asyncio.Event()
+        control = EngineControl()
+
+        class Cancelled:
+            label = "Eporner"
+
+            async def upload(self, *args, **kwargs):
+                control.request_cancel()
+                raise UploadCancelled()
+
+        monkeypatch.setattr("core.worker.build_uploader", lambda *a, **k: Cancelled())
+        worker = UploadWorker(config, queue, None, stop, control=control)
+        task = asyncio.create_task(worker.run())
+        for _ in range(200):
+            if control.paused:
+                break
+            await asyncio.sleep(0.05)
+        result = (control.paused, control.cancelled(), control.pause_reason)
+        stop.set()
+        control.resume()
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        return result
+
+    paused, cancelled, reason = asyncio.run(scenario())
+    assert paused is True
+    assert cancelled is False
+    assert "cancelada" in reason
+    assert queue.stats()["pending"] == 1
+    assert queue.stats()["error"] == 0
+    assert queue.list()[0]["attempts"] == 0

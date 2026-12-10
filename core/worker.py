@@ -145,7 +145,7 @@ class UploadWorker:
             if self._cancel_requested():
                 self.queue.release([item["id"] for item in jobs[index:]])
                 self.log(f"[cancelado] {path.name}: se deja en la cola para más tarde")
-                self._clear_cancel()
+                self._pause_after_cancel(path)
                 return
 
             try:
@@ -153,7 +153,7 @@ class UploadWorker:
             except UploadCancelled:
                 self.queue.release([item["id"] for item in jobs[index:]])
                 self.log(f"[cancelado] {path.name}: subida detenida por el usuario")
-                self._clear_cancel()
+                self._pause_after_cancel(path)
                 return
             except Exception as exc:
                 # Un fallo inesperado no debe matar el carril de subidas.
@@ -304,6 +304,17 @@ class UploadWorker:
         if self.control is not None:
             self.control.clear_cancel()
             self.control.finish()
+
+    def _pause_after_cancel(self, path: Path) -> None:
+        """Deja la cola parada tras cancelar para no reanudar sola la misma subida.
+
+        El vídeo cancelado vuelve a la cola sin gastar intentos; el motor queda en
+        pausa y espera a que el usuario pulse «Reanudar».
+        """
+        self._clear_cancel()
+        if self.control is not None:
+            self.control.pause(f"Subida cancelada: {path.name}")
+        self._settle(path)
 
     # ------------------------------------------------------------ archivos
 
