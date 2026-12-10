@@ -71,7 +71,11 @@ def settle_file(config: ConfigManager, queue: UploadQueue, path: Path, log=print
             return
         folder = Path(config.paths["failed_dir"])
     elif config.settings.get("delete_after_upload"):
-        path.unlink(missing_ok=True)
+        try:
+            path.unlink(missing_ok=True)
+        except OSError as exc:
+            log(f"[!] No se pudo borrar {path.name}: {exc}")
+            return
         log(f"[borrar] {path.name}")
         return
     else:
@@ -79,7 +83,12 @@ def settle_file(config: ConfigManager, queue: UploadQueue, path: Path, log=print
 
     folder.mkdir(parents=True, exist_ok=True)
     destination = _unique_destination(folder, path.name)
-    shutil.move(str(path), str(destination))
+    try:
+        shutil.move(str(path), str(destination))
+    except OSError as exc:
+        # El vigilante y el trabajador pueden intentar archivarlo a la vez.
+        log(f"[!] No se pudo mover {path.name}: {exc}")
+        return
     # La cola pasa a apuntar a la nueva ruta: así se puede reintentar un vídeo
     # que se quedó a medias sin perder de vista el archivo.
     if queue.repath(path, destination) == 0:

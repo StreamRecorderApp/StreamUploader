@@ -62,6 +62,10 @@ class Watcher:
             if recording is None:
                 continue
             if self.queue.has_path(path):
+                # Si ya estaba en la cola y no le queda nada abierto (por ejemplo,
+                # un duplicado detectado justo antes de cerrar el motor), se archiva.
+                if self.on_closed is not None:
+                    self.on_closed(path)
                 self._seen.pop(path, None)
                 continue
 
