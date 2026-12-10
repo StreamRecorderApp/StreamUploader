@@ -99,3 +99,14 @@ def test_reset_stale(queue, recording):
     queue.claim_next_video()
     assert queue.reset_stale() == 1
     assert queue.stats()["pending"] == 1
+
+
+def test_requeue_simulated(queue, recording):
+    queue.add(recording, ["eporner", "xvideos"])
+    jobs = queue.claim_next_video()
+    queue.mark_done(jobs[0]["id"], f"file:///{recording.path.as_posix()}")
+    queue.mark_done(jobs[1]["id"], "https://example.com/v/1")
+
+    assert queue.requeue_simulated() == 1
+    assert queue.stats()["pending"] == 1
+    assert queue.stats()["done"] == 1

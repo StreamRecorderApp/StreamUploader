@@ -173,6 +173,18 @@ class UploadQueue:
             (_now(),),
         )
 
+    def requeue_simulated(self) -> int:
+        """Devuelve a la cola las subidas que solo se simularon en modo prueba.
+
+        El modo prueba las marcaba como 'done' con una URL file:///, así que al
+        pasar a subidas reales nunca se volverían a procesar.
+        """
+        return self._write(
+            "UPDATE uploads SET status = 'pending', attempts = 0, url = NULL, last_error = NULL, updated_at = ? "
+            "WHERE status = 'done' AND url LIKE 'file:///%'",
+            (_now(),),
+        )
+
     def closed_state(self, path: Path) -> str | None:
         """None si quedan subidas abiertas; 'error' si alguna falló; 'done' si acabaron todas."""
         rows = self._read(

@@ -20,6 +20,10 @@ class UpdaterService:
         self.config = ConfigManager(self.data_dir).load()
         self.queue = UploadQueue(self.data_dir / "uploads.sqlite3")
         self.queue.reset_stale()
+        if not self.config.settings.get("dry_run", True):
+            simulated = self.queue.requeue_simulated()
+            if simulated:
+                self.log(f"[cola] {simulated} subida(s) simuladas vuelven a la cola para subirlas de verdad")
         self.browser = BrowserSession(log=self.log)
         self.stop_event = asyncio.Event()
         self._tasks: list[asyncio.Task] = []
@@ -88,7 +92,12 @@ class UpdaterService:
     # ------------------------------------------------------------ configuración y estado
 
     def update_config(self, data: dict) -> dict:
+        was_dry_run = bool(self.config.settings.get("dry_run", True))
         result = self.config.update(data)
+        if was_dry_run and not bool(self.config.settings.get("dry_run", True)):
+            simulated = self.queue.requeue_simulated()
+            if simulated:
+                self.log(f"[cola] {simulated} subida(s) simuladas vuelven a la cola para subirlas de verdad")
         self.log("[config] Configuración actualizada")
         return result
 

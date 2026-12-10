@@ -30,7 +30,7 @@ class BrowserSession:
             raise RuntimeError("Falta Playwright: pip install playwright") from exc
         self._playwright = await async_playwright().start()
 
-    async def _ensure_page(self, platform: str, profile: str, channel: str):
+    async def _ensure_page(self, platform: str, profile: str, channel: str, retry: bool = True):
         """Devuelve la pestaña de la plataforma, creando ventana o pestaña si hace falta."""
         await self._start()
         context = self._contexts.get(profile)
@@ -50,7 +50,16 @@ class BrowserSession:
         key = (profile, platform)
         page = self._pages.get(key)
         if page is None or page.is_closed():
-            page = spare if spare is not None and not spare.is_closed() else await context.new_page()
+            try:
+                page = spare if spare is not None and not spare.is_closed() else await context.new_page()
+            except Exception:
+                # La ventana del navegador se cerró por fuera: se abre otra.
+                self._contexts.pop(profile, None)
+                self._pages.pop(key, None)
+                if not retry:
+                    raise
+                self.log("[navegador] La ventana se cerró; abriendo otra")
+                return await self._ensure_page(platform, profile, channel, retry=False)
             self._pages[key] = page
             self.log(f"[navegador] Pestaña: {platform}")
         return page
