@@ -704,8 +704,8 @@
 
         <div class="more">
           <span class="muted small">Mostrando {videos.length} de {videoTotal} vídeos</span>
-          {#if videos.length < videoTotal}
-            <button class="sm" onclick={() => { limit += 50; refresh(); }}>
+          {#if videos.length < videoTotal && limit < 500}
+            <button class="sm" onclick={() => { limit = Math.min(500, limit + 50); refresh(); }}>
               Mostrar 50 más
             </button>
           {/if}
