@@ -45,6 +45,8 @@ platforms:
     # Inicia sesión a mano una vez en ese perfil y el programa lo reutiliza.
     user_data_dir: ""
     # "msedge" usa tu Edge instalado; "chromium" el navegador de Playwright.
+    # user_data_dir vacío = perfil propio dentro de la carpeta de datos de StreamUploader
+    # (nunca tu navegador personal: solo tiene las sesiones que inicies ahí).
     browser_channel: "msedge"
     categories: ["Amateur", "Webcam"]
     extra_tags: ["homemade", "webcam"]

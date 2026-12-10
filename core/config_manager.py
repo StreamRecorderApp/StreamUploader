@@ -134,6 +134,15 @@ class ConfigManager:
                 value = os.path.expandvars(os.path.expanduser(value))
             paths[key] = value if value and not _foreign_path(value) else default
 
+        # El navegador del programa usa siempre un perfil propio: nunca el navegador
+        # personal. Por defecto, una carpeta dentro de los datos de StreamUploader.
+        profile_default = str(self.data_dir / "browser-profile")
+        for platform in self._data.get("platforms", {}).values():
+            value = str(platform.get("user_data_dir") or "").strip()
+            platform["user_data_dir"] = (
+                os.path.expandvars(os.path.expanduser(value)) if value else profile_default
+            )
+
     # ------------------------------------------------------------ acceso
 
     @property

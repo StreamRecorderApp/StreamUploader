@@ -9,6 +9,15 @@ def test_defaults_fill_paths(tmp_path):
     assert config.settings["dry_run"] is True
     assert "eporner" in config.platforms
     assert config.naming["strip_time"] is True
+    # Perfil de navegador propio, dentro de los datos del programa.
+    assert config.platforms["eporner"]["user_data_dir"] == str(tmp_path / "browser-profile")
+
+
+def test_browser_profile_can_be_changed(tmp_path):
+    config = ConfigManager(tmp_path).load()
+    config.update({"platforms": {"eporner": {"user_data_dir": str(tmp_path / "otro-perfil")}}})
+    assert config.platforms["eporner"]["user_data_dir"] == str(tmp_path / "otro-perfil")
+    assert config.platforms["xvideos"]["user_data_dir"] == str(tmp_path / "browser-profile")
 
 
 def test_save_and_reload(tmp_path):
