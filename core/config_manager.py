@@ -17,6 +17,7 @@ SETTINGS_DEFAULTS: dict[str, Any] = {
     "max_attempts": 3,
     "dry_run": True,
     "delete_after_upload": False,
+    "headless_browser": False,
 }
 
 NAMING_DEFAULTS: dict[str, Any] = {

@@ -26,6 +26,10 @@ settings:
   dry_run: true
   # Borrar el archivo local tras subirlo (si no, se mueve a uploaded_dir).
   delete_after_upload: false
+  # Durante las subidas, tener el navegador en segundo plano sin ventana visible.
+  # «Abrir navegador» desde la app siempre lo muestra, para poder iniciar sesión.
+  # Se aplica al reiniciar el motor.
+  headless_browser: false
 
 naming:
   # Quita la hora del nombre antes de subir:

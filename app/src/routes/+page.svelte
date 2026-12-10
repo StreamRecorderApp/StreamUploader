@@ -27,6 +27,7 @@
   });
   let pathsDirty = $state(false);
   let dryRun = $state(true);
+  let headlessBrowser = $state(false);
   let platformConfig = $state<Record<string, { enabled: boolean; user_data_dir: string }>>({});
   let settingsDirty = $state(false);
   let configLoaded = $state(false);
@@ -45,6 +46,7 @@
     const config: EngineConfig = await api.config();
     paths = { ...config.paths };
     dryRun = Boolean(config.settings.dry_run);
+    headlessBrowser = Boolean(config.settings.headless_browser);
     platformConfig = Object.fromEntries(
       Object.entries(config.platforms).map(([id, value]) => [
         id,
@@ -118,7 +120,7 @@
           { enabled: value.enabled, user_data_dir: value.user_data_dir },
         ]),
       );
-      await api.updateConfig({ paths, settings: { dry_run: dryRun }, platforms });
+      await api.updateConfig({ paths, settings: { dry_run: dryRun, headless_browser: headlessBrowser }, platforms });
       pathsDirty = false;
       settingsDirty = false;
       notice = "Cambios guardados.";
@@ -203,6 +205,14 @@
       <label class="check">
         <input type="checkbox" bind:checked={dryRun} onchange={() => (settingsDirty = true)} />
         Modo prueba (no sube de verdad)
+      </label>
+      <label class="check">
+        <input
+          type="checkbox"
+          bind:checked={headlessBrowser}
+          onchange={() => (settingsDirty = true)}
+        />
+        Navegador oculto durante las subidas (se aplica al reiniciar el motor)
       </label>
       {#if status}<span class="muted">Vigilando: {status.watch_dir}</span>{/if}
     </div>

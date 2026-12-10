@@ -24,7 +24,10 @@ class UpdaterService:
             simulated = self.queue.requeue_simulated()
             if simulated:
                 self.log(f"[cola] {simulated} subida(s) simuladas vuelven a la cola para subirlas de verdad")
-        self.browser = BrowserSession(log=self.log)
+        self.browser = BrowserSession(
+            log=self.log,
+            headless=bool(self.config.settings.get("headless_browser", False)),
+        )
         self.stop_event = asyncio.Event()
         self._tasks: list[asyncio.Task] = []
 

@@ -7,6 +7,7 @@ def test_defaults_fill_paths(tmp_path):
     assert config.paths["uploaded_dir"]
     assert config.paths["failed_dir"]
     assert config.settings["dry_run"] is True
+    assert config.settings["headless_browser"] is False
     assert "eporner" in config.platforms
     assert config.naming["strip_time"] is True
     # Perfil de navegador propio, dentro de los datos del programa.
