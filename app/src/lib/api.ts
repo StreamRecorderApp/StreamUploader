@@ -173,6 +173,8 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ path }),
     }),
+  clearHistory: () =>
+    request<{ ok: boolean; removed: number }>("/api/history/clear", { method: "POST" }),
   report: (days = 30) => request<Report>(`/api/report?days=${days}`),
   cancel: () => request<ControlSnapshot>("/api/control/cancel", { method: "POST" }),
   resume: () => request<ControlSnapshot>("/api/control/resume", { method: "POST" }),

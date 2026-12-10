@@ -110,3 +110,15 @@ def test_requeue_simulated(queue, recording):
     assert queue.requeue_simulated() == 1
     assert queue.stats()["pending"] == 1
     assert queue.stats()["done"] == 1
+
+def test_clear_history_keeps_hashes_and_pending_rows(queue, recording, tmp_path):
+    queue.add(recording, ["eporner"], content_hash="abc123")
+    job = queue.claim_next_video()[0]
+    queue.mark_done(job["id"], "https://example.com/1")
+    queue.add(other_recording(tmp_path), ["eporner"])
+
+    assert queue.clear_history() == 1
+    assert queue.stats()["done"] == 0
+    assert queue.stats()["pending"] == 1
+    # La huella sobrevive para no volver a subir el mismo contenido.
+    assert queue.find_uploaded_by_hash("abc123", tmp_path / "otro.mp4") == str(recording.path)

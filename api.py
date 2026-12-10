@@ -80,6 +80,7 @@ def create_app(service, data_dir: Path) -> web.Application:
     app.router.add_get("/api/videos", video_list)
     app.router.add_post("/api/videos/retry", retry_video)
     app.router.add_post("/api/videos/skip", skip_video)
+    app.router.add_post("/api/history/clear", clear_history)
     app.router.add_post("/api/control/cancel", cancel_upload)
     app.router.add_post("/api/control/resume", resume_queue)
     app.router.add_get("/api/report", report)
@@ -186,6 +187,10 @@ async def skip_video(request: web.Request) -> web.Response:
     if not path:
         return web.json_response({"error": "Falta path"}, status=400)
     return web.json_response({"ok": True, "updated": request.app["service"].skip_video(path)})
+
+
+async def clear_history(request: web.Request) -> web.Response:
+    return web.json_response({"ok": True, "removed": request.app["service"].clear_history()})
 
 
 async def cancel_upload(request: web.Request) -> web.Response:

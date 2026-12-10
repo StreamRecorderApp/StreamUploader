@@ -87,6 +87,9 @@
   let failures = $state(0);
   let nowTick = $state(Date.now());
   let notice = $state<string | null>(null);
+  let clearing = $state(false);
+  let confirmClear = $state(false);
+  let clearTimer: ReturnType<typeof setTimeout> | undefined;
 
   let paths = $state<Record<PathField, string>>({
     watch_dir: "",
@@ -391,6 +394,29 @@
     }
   }
 
+  async function clearHistory(): Promise<void> {
+    // Primer clic: pide confirmación; segundo clic en pocos segundos: borra.
+    if (!confirmClear) {
+      confirmClear = true;
+      clearTimeout(clearTimer);
+      clearTimer = setTimeout(() => (confirmClear = false), 4000);
+      return;
+    }
+    clearTimeout(clearTimer);
+    confirmClear = false;
+    clearing = true;
+    try {
+      const result = await api.clearHistory();
+      notice = `Historial borrado: ${result.removed} subida(s).`;
+      limit = 50;
+      await refresh();
+    } catch (value) {
+      error = describe(value);
+    } finally {
+      clearing = false;
+    }
+  }
+
   async function cancelUpload(): Promise<void> {
     try {
       const snapshot = await api.cancel();
@@ -437,6 +463,7 @@
       clearInterval(clock);
       document.removeEventListener("visibilitychange", onVisible);
       clearTimeout(searchTimer);
+      clearTimeout(clearTimer);
       unlisten?.();
     };
   });
@@ -610,6 +637,15 @@
               oninput={scheduleSearch}
             />
           </div>
+          {#if videoStats.done + videoStats.skipped > 0}
+            <button class="sm danger" disabled={clearing} onclick={clearHistory}>
+              {clearing
+                ? "Borrando…"
+                : confirmClear
+                  ? "¿Seguro? Pulsa otra vez"
+                  : "Borrar historial"}
+            </button>
+          {/if}
         </div>
 
         <div class="tbox scroll">
@@ -1106,6 +1142,9 @@
 
   .search input:focus { outline: none; border: 0; }
   .search:focus-within { border-color: var(--accent); }
+
+  .danger { color: var(--red); border-color: rgba(255, 90, 105, 0.4); }
+  .danger:hover:not(:disabled) { background: rgba(255, 90, 105, 0.12); }
 
   .tbox.scroll { overflow-x: auto; }
 

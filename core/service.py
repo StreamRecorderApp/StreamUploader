@@ -164,6 +164,12 @@ class UpdaterService:
     def skip_video(self, path: str) -> int:
         return self.queue.skip_path(Path(path))
 
+    def clear_history(self) -> int:
+        removed = self.queue.clear_history()
+        if removed:
+            self.log(f"[cola] Historial borrado: {removed} subida(s)")
+        return removed
+
     # ------------------------------------------------------------ configuración y estado
 
     def update_config(self, data: dict) -> dict:

@@ -40,6 +40,13 @@ CREATE TABLE IF NOT EXISTS uploads (
 );
 CREATE INDEX IF NOT EXISTS uploads_status ON uploads (status, target);
 CREATE INDEX IF NOT EXISTS uploads_path ON uploads (path);
+-- Huellas de lo ya subido que sobreviven al borrado del historial: así no se
+-- vuelve a subir el mismo contenido por haber vaciado la lista.
+CREATE TABLE IF NOT EXISTS known_hashes (
+    content_hash TEXT PRIMARY KEY,
+    path         TEXT NOT NULL,
+    done_at      TEXT
+);
 """
 
 # Columnas añadidas después de la primera versión. Se crean si faltan, así una
@@ -50,7 +57,7 @@ _ADDED_COLUMNS: tuple[tuple[str, str], ...] = (
     ("done_at", "TEXT"),
 )
 
-_SCHEMA_VERSION = 2
+_SCHEMA_VERSION = 3
 
 
 def _now() -> str:
@@ -267,6 +274,28 @@ class UploadQueue:
             (_now(),),
         )
 
+    def clear_history(self) -> int:
+        """Borra las subidas terminadas (hechas o saltadas) y conserva sus huellas.
+
+        Las que están en cola, subiéndose o con error no se tocan: siguen en la
+        lista para poder reintentarlas. Devuelve cuántas filas se borraron.
+        """
+        with self._lock:
+            connection = self._connect()
+            try:
+                connection.execute(
+                    "INSERT OR IGNORE INTO known_hashes (content_hash, path, done_at) "
+                    "SELECT content_hash, path, done_at FROM uploads "
+                    "WHERE status = 'done' AND content_hash IS NOT NULL AND content_hash <> ''"
+                )
+                cursor = connection.execute(
+                    "DELETE FROM uploads WHERE status IN ('done', 'skipped')"
+                )
+                connection.commit()
+                return cursor.rowcount
+            finally:
+                connection.close()
+
     def repath(self, old: Path, new: Path) -> int:
         """Actualiza la ruta de todas las filas al mover el archivo.
 
@@ -327,9 +356,12 @@ class UploadQueue:
         if not digest:
             return None
         row = self._read(
-            "SELECT path FROM uploads WHERE content_hash = ? AND path <> ? "
-            "AND status = 'done' LIMIT 1",
-            (digest, str(exclude)),
+            "SELECT path FROM ("
+            "  SELECT path FROM uploads WHERE content_hash = ? AND path <> ? AND status = 'done'"
+            "  UNION ALL"
+            "  SELECT path FROM known_hashes WHERE content_hash = ? AND path <> ?"
+            ") LIMIT 1",
+            (digest, str(exclude), digest, str(exclude)),
         )
         return row[0]["path"] if row else None
 
