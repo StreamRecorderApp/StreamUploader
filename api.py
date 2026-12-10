@@ -15,9 +15,48 @@ from core.uploaders import platform_status
 
 _PUBLIC_PATHS = {"/api/ping"}
 
+# Orígenes permitidos: WebView de Tauri en Windows y el servidor de desarrollo de Vite.
+ALLOWED_ORIGINS = {
+    "http://tauri.localhost",
+    "https://tauri.localhost",
+    "tauri://localhost",
+    "http://localhost:1420",
+    "http://127.0.0.1:1420",
+}
+
+
+def _same_origin(request: web.Request, origin: str) -> bool:
+    return origin.rstrip("/").lower() == f"{request.scheme}://{request.host}".lower()
+
+
+def _cors_headers(request: web.Request) -> dict[str, str]:
+    """Cabeceras CORS para un origen permitido (vacías si el origen no lo es)."""
+    origin = request.headers.get("Origin")
+    if not origin or not (origin in ALLOWED_ORIGINS or _same_origin(request, origin)):
+        return {}
+    headers = {
+        "Access-Control-Allow-Origin": origin,
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type, X-SU-Token",
+        "Vary": "Origin",
+    }
+    if request.headers.get("Access-Control-Request-Private-Network"):
+        headers["Access-Control-Allow-Private-Network"] = "true"
+    return headers
+
 
 def create_app(service, data_dir: Path) -> web.Application:
     token = auth.read_token(data_dir)
+
+    @web.middleware
+    async def cors(request: web.Request, handler):
+        # El preflight (OPTIONS) se responde aquí y no llega a pedir token.
+        headers = _cors_headers(request)
+        if request.method == "OPTIONS":
+            return web.Response(status=204, headers=headers)
+        response = await handler(request)
+        response.headers.update(headers)
+        return response
 
     @web.middleware
     async def check_token(request: web.Request, handler):
@@ -26,7 +65,7 @@ def create_app(service, data_dir: Path) -> web.Application:
                 return web.json_response({"error": "token inválido"}, status=401)
         return await handler(request)
 
-    app = web.Application(middlewares=[check_token])
+    app = web.Application(middlewares=[cors, check_token])
     app["service"] = service
 
     app.router.add_get("/api/ping", ping)
