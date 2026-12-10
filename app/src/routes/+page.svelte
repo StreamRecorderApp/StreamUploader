@@ -85,6 +85,7 @@
   let error = $state<string | null>(null);
   let outdated = $state(false);
   let failures = $state(0);
+  let nowTick = $state(Date.now());
   let notice = $state<string | null>(null);
 
   let paths = $state<Record<PathField, string>>({
@@ -102,6 +103,9 @@
 
   const current = $derived(status?.current ?? null);
   const percent = $derived(Math.round(current?.percent ?? 0));
+  const elapsed = $derived(
+    current ? Math.max(0, nowTick / 1000 - Number(current.started_at || nowTick / 1000)) : 0,
+  );
 
   const chart = $derived.by(() => {
     const lookup = new Map((report?.daily ?? []).map((row) => [row.day, row.done]));
@@ -413,6 +417,7 @@
     refresh();
 
     const timer = setInterval(refresh, 2000);
+    const clock = setInterval(() => (nowTick = Date.now()), 1000);
 
     let unlisten: (() => void) | undefined;
     listen<string | null>("engine-status", (event) => {
@@ -421,6 +426,7 @@
 
     return () => {
       clearInterval(timer);
+      clearInterval(clock);
       clearTimeout(searchTimer);
       unlisten?.();
     };
@@ -530,16 +536,28 @@
                 <Icon name="close" size={14} /> Cancelar
               </button>
             </div>
-            <div class="bar" role="progressbar" aria-valuenow={percent} aria-valuemin="0" aria-valuemax="100">
-              <div class="fill" style:width="{percent}%"></div>
+            <div
+              class="bar"
+              class:indeterminate={!current.percent}
+              role="progressbar"
+              aria-valuenow={percent}
+              aria-valuemin="0"
+              aria-valuemax="100"
+            >
+              <div class="fill" style:width={current.percent ? `${percent}%` : "35%"}></div>
             </div>
             <div class="row between small muted">
-              <span class="num">{percent}% · {speed(current.speed)}</span>
+              <span class="num">
+                {current.percent ? `${percent}%` : `Subiendo desde hace ${wait(elapsed)}`}
+                · {speed(current.speed)}
+              </span>
               <span>
                 {#if current.size_bytes}
-                  {bytes(current.size_bytes)} ·
+                  {bytes(current.size_bytes)}
                 {/if}
-                quedan {wait(current.eta)}
+                {#if current.eta !== null}
+                  · quedan {wait(current.eta)}
+                {/if}
               </span>
             </div>
           </div>
@@ -1028,6 +1046,18 @@
     border-radius: 99px;
     background: linear-gradient(90deg, var(--accent-2), var(--accent));
     transition: width 0.6s linear;
+  }
+
+  .bar.indeterminate { overflow: hidden; }
+  .bar.indeterminate .fill {
+    width: 35%;
+    transition: none;
+    animation: slide 1.5s ease-in-out infinite;
+  }
+
+  @keyframes slide {
+    from { transform: translateX(-120%); }
+    to { transform: translateX(330%); }
   }
 
   .plats { display: flex; gap: 8px; flex-wrap: wrap; }

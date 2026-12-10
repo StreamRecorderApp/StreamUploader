@@ -166,6 +166,7 @@ class EpornerUploader(Uploader):
 
         await self._ensure_on_upload_form(page)
         self.check_cancel()
+        await self._install_progress_hook(page)
         file_input = await self._find_file_input(page)
         await file_input.set_input_files(str(recording.path))
         self.log("[eporner] Archivo seleccionado")
@@ -191,6 +192,35 @@ class EpornerUploader(Uploader):
         await self._publish(page)
         self.report(100, "Confirmando")
         return await self._wait_for_result(page)
+
+    async def _install_progress_hook(self, page) -> None:
+        """Escucha el progreso real del XHR de la web (si usa uno).
+
+        La barra ``<progress>`` de Eporner no siempre está en el DOM, así que se
+        engancha un oyente al envío: el porcentaje queda en ``window.__suProgress``
+        y se lee mientras dura la subida.
+        """
+        script = """() => {
+            if (window.__suHooked) { window.__suProgress = 0; return; }
+            window.__suHooked = true;
+            window.__suProgress = 0;
+            const proto = XMLHttpRequest.prototype;
+            const open = proto.open;
+            proto.open = function (...args) {
+                try {
+                    this.upload.addEventListener('progress', (event) => {
+                        if (event.lengthComputable && event.total) {
+                            window.__suProgress = (event.loaded / event.total) * 100;
+                        }
+                    });
+                } catch (error) {}
+                return open.apply(this, args);
+            };
+        }"""
+        try:
+            await page.evaluate(script)
+        except Exception as exc:
+            self.log(f"[eporner] No se pudo activar la barra de progreso: {exc}")
 
     async def _ensure_on_upload_form(self, page) -> None:
         await page.wait_for_timeout(1000)
@@ -325,6 +355,7 @@ class EpornerUploader(Uploader):
         self.log(f"[eporner] Esperando a que termine la subida (máx. {int(timeout)} s)")
         deadline = time.monotonic() + timeout
         last_progress = ""
+        last_hook = 0.0
 
         while time.monotonic() < deadline:
             self.check_cancel()
@@ -365,6 +396,21 @@ class EpornerUploader(Uploader):
                     return
             except Exception:
                 pass
+
+            try:
+                hooked = float(await page.evaluate("() => Number(window.__suProgress) || 0"))
+            except Exception:
+                hooked = 0.0
+            if hooked > last_hook:
+                previous = last_hook
+                last_hook = hooked
+                if previous == 0 or int(hooked) // 10 > int(previous) // 10:
+                    self.log(f"[eporner] Progreso: {int(hooked)}%")
+                if hooked >= 100:
+                    # Los bytes ya salieron: falta que Eporner procese el vídeo.
+                    self.report(99, "Procesando en el servidor")
+                else:
+                    self.report(hooked, "Subiendo archivo")
 
         raise TimeoutError(f"La subida a Eporner superó {int(timeout)} s")
 
