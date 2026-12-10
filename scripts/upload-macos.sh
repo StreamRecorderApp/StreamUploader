@@ -18,6 +18,26 @@ TAG=${TAG:-v$VERSION}
 REPO=$(gh repo view --json nameWithOwner -q .nameWithOwner)
 BUNDLE="app/src-tauri/target/release/bundle"
 
+# Se busca el release por ID: la API por etiqueta no devuelve los borradores.
+RELEASE_ID=$(gh api "repos/$REPO/releases?per_page=100" -q ".[] | select(.tag_name == \"$TAG\") | .id" | head -n 1)
+if [[ -z "$RELEASE_ID" ]]; then
+  echo "No existe ningún release con la etiqueta $TAG. Créalo primero (o compila en CI)." >&2
+  exit 1
+fi
+
+upload_asset() {
+  local file=$1
+  local name asset_id
+  name=$(basename "$file")
+  asset_id=$(gh api "repos/$REPO/releases/$RELEASE_ID/assets?per_page=100" -q ".[] | select(.name == \"$name\") | .id" | head -n 1 || true)
+  if [[ -n "$asset_id" ]]; then
+    gh api -X DELETE "repos/$REPO/releases/assets/$asset_id" >/dev/null
+  fi
+  gh api --method POST -H "Content-Type: application/octet-stream" \
+    "repos/$REPO/releases/$RELEASE_ID/assets?name=$name" --input "$file" >/dev/null
+  echo "Subido: $name"
+}
+
 DMG=$(find "$BUNDLE/dmg" -maxdepth 1 -name "*.dmg" 2>/dev/null | head -n 1 || true)
 APP_TGZ=$(find "$BUNDLE/macos" -maxdepth 1 -name "*.app.tar.gz" 2>/dev/null | head -n 1 || true)
 
@@ -27,13 +47,12 @@ if [[ -z "$DMG" && -z "$APP_TGZ" ]]; then
 fi
 
 if [[ -n "$DMG" ]]; then
-  echo "Subiendo $DMG…"
-  gh release upload "$TAG" "$DMG" --clobber
+  upload_asset "$DMG"
 fi
 
 if [[ -n "$APP_TGZ" && -f "$APP_TGZ.sig" ]]; then
-  echo "Subiendo paquete de actualización…"
-  gh release upload "$TAG" "$APP_TGZ" "$APP_TGZ.sig" --clobber
+  upload_asset "$APP_TGZ"
+  upload_asset "$APP_TGZ.sig"
 
   case "$(uname -m)" in
     arm64) ARCH_KEY="darwin-aarch64" ;;
@@ -42,7 +61,10 @@ if [[ -n "$APP_TGZ" && -f "$APP_TGZ.sig" ]]; then
   esac
 
   TMP=$(mktemp -d)
-  gh release download "$TAG" -p latest.json -D "$TMP" --clobber 2>/dev/null || true
+  LATEST_ID=$(gh api "repos/$REPO/releases/$RELEASE_ID/assets?per_page=100" -q '.[] | select(.name == "latest.json") | .id' | head -n 1 || true)
+  if [[ -n "$LATEST_ID" ]]; then
+    gh api "repos/$REPO/releases/assets/$LATEST_ID" -H "Accept: application/octet-stream" > "$TMP/latest.json"
+  fi
   python3 - "$TMP/latest.json" "$TAG" "$REPO" "$APP_TGZ" "$ARCH_KEY" "$VERSION" <<'PY'
 import datetime
 import json
@@ -65,8 +87,8 @@ data.setdefault("platforms", {})[arch] = {
 file.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
 print(f"{arch} añadido a latest.json")
 PY
-  gh release upload "$TAG" "$TMP/latest.json" --clobber
+  upload_asset "$TMP/latest.json"
   rm -rf "$TMP"
 fi
 
-echo "Hecho. Revisa el borrador: gh release view $TAG"
+echo "Hecho. Borrador: https://github.com/$REPO/releases/tag/$TAG"
