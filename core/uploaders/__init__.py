@@ -22,14 +22,22 @@ def build_uploader(
     dry_run: bool,
     log=print,
     session=None,
+    on_progress=None,
+    cancelled=None,
 ) -> Uploader:
     """Crea el subidor de una plataforma (o el de prueba si dry_run está activo)."""
+    kwargs = {
+        "log": log,
+        "session": session,
+        "on_progress": on_progress,
+        "cancelled": cancelled,
+    }
     if dry_run:
-        return DryRunUploader(options, log)
+        return DryRunUploader(options, **kwargs)
     uploader_class = UPLOADERS.get(target)
     if uploader_class is None:
         raise ValueError(f"Plataforma desconocida: {target}")
-    return uploader_class(options, log, session)
+    return uploader_class(options, **kwargs)
 
 
 def platform_status(platforms: dict[str, dict]) -> list[dict]:

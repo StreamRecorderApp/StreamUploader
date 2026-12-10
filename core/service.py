@@ -6,11 +6,12 @@ from pathlib import Path
 
 from core.browser_session import BrowserSession
 from core.config_manager import ConfigManager
+from core.control import EngineControl
 from core.log_buffer import LogBuffer
 from core.queue import UploadQueue
 from core.uploaders import UPLOADERS
 from core.watcher import Watcher
-from core.worker import UploadWorker
+from core.worker import UploadWorker, settle_file
 
 
 class UpdaterService:
@@ -28,6 +29,7 @@ class UpdaterService:
             log=self.log,
             headless=bool(self.config.settings.get("headless_browser", False)),
         )
+        self.control = EngineControl()
         self.stop_event = asyncio.Event()
         self._tasks: list[asyncio.Task] = []
 
@@ -37,12 +39,25 @@ class UpdaterService:
     # ------------------------------------------------------------ ciclo de vida
 
     def start(self) -> None:
-        watcher = Watcher(self.config, self.queue, self.config.enabled_targets, log=self.log)
+        watcher = Watcher(
+            self.config,
+            self.queue,
+            self.config.enabled_targets,
+            log=self.log,
+            on_closed=lambda path: settle_file(self.config, self.queue, path, self.log),
+        )
         self._tasks.append(asyncio.create_task(self._watch_loop(watcher)))
+        # En segundo plano: completa el tamaño de las filas antiguas para los informes.
+        self._tasks.append(asyncio.create_task(self._backfill_sizes()))
         lanes = max(1, int(self.config.settings.get("max_parallel_uploads", 1)))
         for _ in range(lanes):
             worker = UploadWorker(
-                self.config, self.queue, self.browser, self.stop_event, log=self.log
+                self.config,
+                self.queue,
+                self.browser,
+                self.stop_event,
+                log=self.log,
+                control=self.control,
             )
             self._tasks.append(asyncio.create_task(worker.run()))
 
@@ -60,8 +75,18 @@ class UpdaterService:
             except asyncio.TimeoutError:
                 pass
 
+    async def _backfill_sizes(self) -> None:
+        try:
+            updated = await asyncio.to_thread(self.queue.backfill_sizes)
+        except Exception as exc:
+            self.log(f"[!] No se pudieron leer algunos tamaños: {exc}")
+            return
+        if updated:
+            self.log(f"[cola] {updated} vídeo(s) antiguos con su tamaño ya calculado")
+
     def request_stop(self) -> None:
         self.stop_event.set()
+        self.control.resume()
 
     async def wait(self) -> None:
         await self.stop_event.wait()
@@ -92,6 +117,24 @@ class UpdaterService:
         )
         return {"platform": platform, "url": url}
 
+    # ------------------------------------------------------------ control
+
+    def cancel(self) -> dict:
+        if self.control.request_cancel():
+            self.log("[control] Cancelación pedida para la subida en curso")
+        return self.control.snapshot()
+
+    def resume(self) -> dict:
+        self.control.resume()
+        self.log("[control] Cola reanudada")
+        return self.control.snapshot()
+
+    def retry_video(self, path: str) -> int:
+        return self.queue.retry_path(Path(path))
+
+    def skip_video(self, path: str) -> int:
+        return self.queue.skip_path(Path(path))
+
     # ------------------------------------------------------------ configuración y estado
 
     def update_config(self, data: dict) -> dict:
@@ -105,7 +148,7 @@ class UpdaterService:
         return result
 
     def status(self) -> dict:
-        return {
+        result = {
             "running": not self.stop_event.is_set(),
             "data_dir": str(self.data_dir),
             "watch_dir": self.config.paths["watch_dir"],
@@ -114,4 +157,7 @@ class UpdaterService:
             "dry_run": bool(self.config.settings.get("dry_run", True)),
             "targets": self.config.enabled_targets(),
             "queue": self.queue.stats(),
+            "videos": self.queue.video_stats(),
         }
+        result.update(self.control.snapshot())
+        return result

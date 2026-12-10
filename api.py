@@ -77,6 +77,12 @@ def create_app(service, data_dir: Path) -> web.Application:
     app.router.add_get("/api/queue", queue_list)
     app.router.add_post("/api/queue/{upload_id:\\d+}/retry", retry)
     app.router.add_post("/api/queue/{upload_id:\\d+}/skip", skip)
+    app.router.add_get("/api/videos", video_list)
+    app.router.add_post("/api/videos/retry", retry_video)
+    app.router.add_post("/api/videos/skip", skip_video)
+    app.router.add_post("/api/control/cancel", cancel_upload)
+    app.router.add_post("/api/control/resume", resume_queue)
+    app.router.add_get("/api/report", report)
     app.router.add_get("/api/logs", logs)
     app.router.add_post("/api/shutdown", shutdown)
     return app
@@ -139,6 +145,63 @@ async def retry(request: web.Request) -> web.Response:
 async def skip(request: web.Request) -> web.Response:
     upload_id = int(request.match_info["upload_id"])
     return web.json_response({"ok": request.app["service"].queue.skip(upload_id)})
+
+
+async def _json_body(request: web.Request) -> dict | None:
+    try:
+        data = await request.json()
+    except Exception:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+async def video_list(request: web.Request) -> web.Response:
+    service = request.app["service"]
+    try:
+        limit = max(1, min(500, int(request.query.get("limit", "50"))))
+        offset = max(0, int(request.query.get("offset", "0")))
+    except ValueError:
+        return web.json_response({"error": "limit y offset deben ser números"}, status=400)
+    result = service.queue.videos(
+        status=request.query.get("status") or None,
+        search=request.query.get("q") or None,
+        limit=limit,
+        offset=offset,
+    )
+    result["stats"] = service.queue.video_stats()
+    return web.json_response(result)
+
+
+async def retry_video(request: web.Request) -> web.Response:
+    data = await _json_body(request)
+    path = str((data or {}).get("path") or "").strip()
+    if not path:
+        return web.json_response({"error": "Falta path"}, status=400)
+    return web.json_response({"ok": True, "updated": request.app["service"].retry_video(path)})
+
+
+async def skip_video(request: web.Request) -> web.Response:
+    data = await _json_body(request)
+    path = str((data or {}).get("path") or "").strip()
+    if not path:
+        return web.json_response({"error": "Falta path"}, status=400)
+    return web.json_response({"ok": True, "updated": request.app["service"].skip_video(path)})
+
+
+async def cancel_upload(request: web.Request) -> web.Response:
+    return web.json_response(request.app["service"].cancel())
+
+
+async def resume_queue(request: web.Request) -> web.Response:
+    return web.json_response(request.app["service"].resume())
+
+
+async def report(request: web.Request) -> web.Response:
+    try:
+        days = max(1, min(365, int(request.query.get("days", "30"))))
+    except ValueError:
+        return web.json_response({"error": "days debe ser un número"}, status=400)
+    return web.json_response(request.app["service"].queue.report(days))
 
 
 async def logs(request: web.Request) -> web.Response:

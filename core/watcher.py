@@ -10,6 +10,7 @@ import time
 from typing import Callable
 
 from core.config_manager import ConfigManager
+from core.fingerprint import content_hash
 from core.metadata import parse_recording
 from core.queue import UploadQueue
 
@@ -29,11 +30,14 @@ class Watcher:
         queue: UploadQueue,
         targets: Callable[[], list[str]],
         log: Callable[[str], None] = print,
+        on_closed: Callable[[Path], None] | None = None,
     ):
         self.config = config
         self.queue = queue
         self._targets = targets if callable(targets) else (lambda: list(targets))  # type: ignore[arg-type]
         self.log = log
+        # Para archivar al momento los duplicados que no se van a subir.
+        self.on_closed = on_closed
         self._seen: dict[Path, tuple[int, float]] = {}
 
     def scan_once(self) -> int:
@@ -78,7 +82,27 @@ class Watcher:
             self._seen.pop(path, None)
             if not targets:
                 continue
-            count = self.queue.add(recording, targets)
+            digest = content_hash(path)
+            duplicate = self.queue.find_uploaded_by_hash(digest, path)
+            if duplicate:
+                count = self.queue.add(
+                    recording,
+                    targets,
+                    size_bytes=size,
+                    content_hash=digest,
+                    status="skipped",
+                    error=f"Duplicado de {Path(duplicate).name}",
+                )
+                if count:
+                    added += count
+                    self.log(
+                        f"[=] {path.name} es idéntico a {Path(duplicate).name}, ya subido: "
+                        "se marca como saltado"
+                    )
+                    if self.on_closed is not None:
+                        self.on_closed(path)
+                continue
+            count = self.queue.add(recording, targets, size_bytes=size, content_hash=digest)
             if count:
                 added += count
                 self.log(f"[+] {path.name} → {count} subida(s) en cola ({', '.join(targets)})")

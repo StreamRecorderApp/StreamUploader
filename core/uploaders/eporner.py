@@ -12,7 +12,7 @@ from __future__ import annotations
 import time
 
 from core.metadata import Recording
-from core.uploaders.base import Uploader, UploadResult
+from core.uploaders.base import AUTH, PERMANENT, TEMPORARY, UploadCancelled, Uploader, UploadResult
 from core.uploaders.browser import open_browser
 
 UPLOAD_URL = "https://www.eporner.com/upload_do/"
@@ -26,6 +26,17 @@ PLATAFORMAS_CONOCIDAS = [
     "OnlyFans",
     "AmateurTV",
 ]
+
+# Textos con los que Eporner indica que el vídeo no se va a publicar: reintentar
+# no sirve de nada, así que se marca como error permanente.
+RECHAZOS = (
+    "already been uploaded",
+    "already uploaded",
+    "already exists",
+    "has been rejected",
+    "video was rejected",
+    "duplicate video",
+)
 
 
 def _dedupe(values: list[str]) -> list[str]:
@@ -47,6 +58,8 @@ class EpornerUploader(Uploader):
     id = "eporner"
     label = "Eporner"
     upload_url = UPLOAD_URL
+    # Motivo del rechazo de la última subida (si lo hubo).
+    _rejection: str | None = None
 
     def available(self) -> tuple[bool, str]:
         if not self.options.get("user_data_dir"):
@@ -97,21 +110,43 @@ class EpornerUploader(Uploader):
         timeout: float,
     ) -> UploadResult:
         try:
+            self.report(0, "Abriendo Eporner")
+            self._rejection = None
             await page.goto(self.upload_page_url(), wait_until="domcontentloaded", timeout=120_000)
             await page.wait_for_timeout(3000)
-            if "login" in page.url.lower():
+            self.check_cancel()
+            logged_out = "login" in page.url.lower()
+            if not logged_out:
+                try:
+                    logged_out = bool(await page.locator("input[type='password']").count())
+                except Exception:
+                    logged_out = False
+            if logged_out:
                 return UploadResult(
                     ok=False,
                     error="La sesión de Eporner ha caducado: inicia sesión en el navegador del perfil",
+                    kind=AUTH,
                 )
             await self._ensure_on_upload_form(page)
             published = await self._process_video(
                 page, recording, clean_title, categories, extra_tags, tags, timeout
             )
+        except UploadCancelled:
+            raise
         except Exception as exc:
-            return UploadResult(ok=False, error=f"{type(exc).__name__}: {exc}")
+            return UploadResult(
+                ok=False,
+                error=f"{type(exc).__name__}: {exc}",
+                kind=PERMANENT if isinstance(exc, RuntimeError) else TEMPORARY,
+            )
 
         if not published:
+            if self._rejection:
+                return UploadResult(
+                    ok=False,
+                    error=f"Eporner no aceptó el vídeo: {self._rejection}",
+                    kind=PERMANENT,
+                )
             return UploadResult(ok=False, error="No se pudo confirmar la publicación en Eporner")
         return UploadResult(ok=True)
 
@@ -130,9 +165,11 @@ class EpornerUploader(Uploader):
         self.log(f"[eporner] Preparando {recording.path.name}")
 
         await self._ensure_on_upload_form(page)
+        self.check_cancel()
         file_input = await self._find_file_input(page)
         await file_input.set_input_files(str(recording.path))
         self.log("[eporner] Archivo seleccionado")
+        self.report(0, "Subiendo archivo")
 
         if not await self._fill_title(page, title):
             self.log("[eporner] [!] No se encontró el campo de título")
@@ -150,7 +187,9 @@ class EpornerUploader(Uploader):
         await self._mark_homemade(page)
         await self._accept_terms(page)
         await self._wait_for_upload(page, timeout)
+        self.report(100, "Publicando")
         await self._publish(page)
+        self.report(100, "Confirmando")
         return await self._wait_for_result(page)
 
     async def _ensure_on_upload_form(self, page) -> None:
@@ -288,6 +327,7 @@ class EpornerUploader(Uploader):
         last_progress = ""
 
         while time.monotonic() < deadline:
+            self.check_cancel()
             await page.wait_for_timeout(1000)
 
             try:
@@ -309,6 +349,9 @@ class EpornerUploader(Uploader):
                             if marker != last_progress:
                                 last_progress = marker
                                 self.log(f"[eporner] Progreso: {marker}")
+                                self.report(
+                                    float(value) / float(maximum) * 100, "Subiendo archivo"
+                                )
                             if float(value) >= float(maximum):
                                 return
                             continue
@@ -360,7 +403,19 @@ class EpornerUploader(Uploader):
     async def _wait_for_result(self, page) -> bool:
         self.log("[eporner] Esperando confirmación")
         for _ in range(120):
+            self.check_cancel()
             await page.wait_for_timeout(1000)
+
+            try:
+                text = (await page.locator("body").inner_text()).lower()
+            except Exception:
+                continue
+
+            for phrase in RECHAZOS:
+                if phrase in text:
+                    self._rejection = phrase
+                    self.log(f"[eporner] [!] El vídeo fue rechazado ('{phrase}')")
+                    return False
 
             try:
                 another = page.get_by_text("Upload another video", exact=False)
@@ -370,19 +425,15 @@ class EpornerUploader(Uploader):
             except Exception:
                 pass
 
-            try:
-                text = (await page.locator("body").inner_text()).lower()
-                for phrase in (
-                    "finalizing your uploaded file",
-                    "video processing",
-                    "successfully uploaded",
-                    "upload successful",
-                ):
-                    if phrase in text:
-                        self.log(f"[eporner] Subida confirmada ('{phrase}')")
-                        return True
-            except Exception:
-                pass
+            for phrase in (
+                "finalizing your uploaded file",
+                "video processing",
+                "successfully uploaded",
+                "upload successful",
+            ):
+                if phrase in text:
+                    self.log(f"[eporner] Subida confirmada ('{phrase}')")
+                    return True
 
             try:
                 photos = page.get_by_text("UPLOAD PHOTOS", exact=False)

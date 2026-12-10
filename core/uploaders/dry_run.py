@@ -22,6 +22,13 @@ class DryRunUploader(Uploader):
         description: str,
         tags: list[str],
     ) -> UploadResult:
-        await asyncio.sleep(0.3)
+        self.report(5, "Preparando")
+        await asyncio.sleep(0.12)
+        self.check_cancel()
+        self.report(60, "Subiendo archivo")
+        await asyncio.sleep(0.12)
+        self.check_cancel()
+        self.report(100, "Confirmando")
+        await asyncio.sleep(0.06)
         self.log(f"[prueba] Subiría «{recording.path.name}» con el título «{title}»")
         return UploadResult(ok=True, url=f"file:///{recording.path.as_posix()}")

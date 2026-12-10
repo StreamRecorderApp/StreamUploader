@@ -7,6 +7,30 @@ export type EngineInfo = {
   error: string | null;
 };
 
+export type CurrentUpload = {
+  path: string;
+  path_full: string;
+  target: string;
+  label: string;
+  title: string;
+  model: string;
+  size_bytes: number;
+  percent: number;
+  stage: string;
+  speed: number;
+  eta: number | null;
+  started_at: number;
+};
+
+export type VideoStats = {
+  total: number;
+  active: number;
+  uploading: number;
+  error: number;
+  done: number;
+  skipped: number;
+};
+
 export type Status = {
   running: boolean;
   data_dir: string;
@@ -16,6 +40,11 @@ export type Status = {
   dry_run: boolean;
   targets: string[];
   queue: Record<string, number>;
+  videos: VideoStats;
+  paused: boolean;
+  pause_reason: string;
+  cancel_requested: boolean;
+  current: CurrentUpload | null;
 };
 
 export type EngineConfig = {
@@ -25,19 +54,64 @@ export type EngineConfig = {
   platforms: Record<string, Record<string, unknown>>;
 };
 
-export type QueueItem = {
-  id: number;
+export type VideoTarget = {
   path: string;
   target: string;
-  model: string;
-  platform: string;
-  recorded_at: string;
   status: string;
   attempts: number;
   last_error: string | null;
   url: string | null;
-  created_at: string;
+};
+
+export type VideoItem = {
+  path: string;
+  id: number;
+  model: string;
+  platform: string;
+  recorded_at: string;
+  size_bytes: number;
+  counts: {
+    total: number;
+    done: number;
+    error: number;
+    pending: number;
+    uploading: number;
+    skipped: number;
+  };
+  state: string;
+  targets: VideoTarget[];
   updated_at: string;
+  done_at: string | null;
+};
+
+export type VideosPage = {
+  videos: VideoItem[];
+  total: number;
+  offset: number;
+  limit: number;
+  stats: VideoStats;
+};
+
+export type Report = {
+  days: number;
+  daily: Array<{ day: string; done: number; bytes: number }>;
+  platforms: Array<{ target: string; done: number; error: number; pending: number; bytes: number }>;
+  totals: {
+    done: number;
+    error: number;
+    pending: number;
+    uploading: number;
+    bytes: number;
+    videos: number;
+    week: number;
+  };
+};
+
+export type ControlSnapshot = {
+  paused: boolean;
+  pause_reason: string;
+  cancel_requested: boolean;
+  current: CurrentUpload | null;
 };
 
 export type PlatformInfo = {
@@ -80,10 +154,28 @@ export const api = {
   updateConfig: (data: Partial<EngineConfig>) =>
     request<EngineConfig>("/api/config", { method: "POST", body: JSON.stringify(data) }),
   platforms: () => request<PlatformInfo[]>("/api/platforms"),
-  queue: (status?: string) =>
-    request<QueueItem[]>(`/api/queue${status ? `?status=${status}` : ""}`),
-  retry: (id: number) => request<{ ok: boolean }>(`/api/queue/${id}/retry`, { method: "POST" }),
-  skip: (id: number) => request<{ ok: boolean }>(`/api/queue/${id}/skip`, { method: "POST" }),
+  videos: (params: { status?: string; q?: string; limit?: number; offset?: number } = {}) => {
+    const query = new URLSearchParams();
+    if (params.status) query.set("status", params.status);
+    if (params.q) query.set("q", params.q);
+    if (params.limit !== undefined) query.set("limit", String(params.limit));
+    if (params.offset !== undefined) query.set("offset", String(params.offset));
+    const suffix = query.toString();
+    return request<VideosPage>(`/api/videos${suffix ? `?${suffix}` : ""}`);
+  },
+  retryVideo: (path: string) =>
+    request<{ ok: boolean; updated: number }>("/api/videos/retry", {
+      method: "POST",
+      body: JSON.stringify({ path }),
+    }),
+  skipVideo: (path: string) =>
+    request<{ ok: boolean; updated: number }>("/api/videos/skip", {
+      method: "POST",
+      body: JSON.stringify({ path }),
+    }),
+  report: (days = 30) => request<Report>(`/api/report?days=${days}`),
+  cancel: () => request<ControlSnapshot>("/api/control/cancel", { method: "POST" }),
+  resume: () => request<ControlSnapshot>("/api/control/resume", { method: "POST" }),
   logs: (n = 200) => request<string[]>(`/api/logs?n=${n}`),
   openBrowser: (platform: string) =>
     request<{ platform: string; url: string }>("/api/browser/open", {

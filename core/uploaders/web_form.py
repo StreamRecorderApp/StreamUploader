@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 
 from core.metadata import Recording
-from core.uploaders.base import Uploader, UploadResult
+from core.uploaders.base import AUTH, PERMANENT, TEMPORARY, UploadCancelled, Uploader, UploadResult
 from core.uploaders.browser import open_browser
 
 
@@ -54,11 +54,13 @@ async def click_first(page, selectors: list[str]) -> bool:
     return True
 
 
-async def wait_for_texts(page, phrases: list[str], timeout: float) -> str | None:
+async def wait_for_texts(page, phrases: list[str], timeout: float, cancelled=None) -> str | None:
     """Espera a que el cuerpo de la página contenga alguna frase."""
     deadline = time.monotonic() + timeout
     lowered = [phrase.lower() for phrase in phrases if phrase]
     while time.monotonic() < deadline:
+        if cancelled is not None and cancelled():
+            raise UploadCancelled()
         await page.wait_for_timeout(1000)
         try:
             text = (await page.locator("body").inner_text()).lower()
@@ -143,14 +145,23 @@ class WebFormUploader(Uploader):
         timeout: float,
     ) -> UploadResult:
         try:
+            self.report(0, "Abriendo la web")
             await page.goto(self.upload_page_url(), wait_until="domcontentloaded", timeout=120_000)
             await page.wait_for_timeout(2000)
+            self.check_cancel()
 
             login_marker = str(self.options.get("login_marker") or "/login")
-            if login_marker and login_marker in page.url.lower():
+            logged_out = bool(login_marker and login_marker in page.url.lower())
+            if not logged_out:
+                try:
+                    logged_out = bool(await page.locator("input[type='password']").count())
+                except Exception:
+                    logged_out = False
+            if logged_out:
                 return UploadResult(
                     ok=False,
                     error=f"La sesión de {self.label} ha caducado: inicia sesión en el navegador del perfil",
+                    kind=AUTH,
                 )
 
             file_input = await find_first(page, self.selector("file_input"))
@@ -158,6 +169,7 @@ class WebFormUploader(Uploader):
                 raise RuntimeError("No se encontró el selector de archivos")
             await file_input.set_input_files(str(recording.path))
             self.log(f"[{self.id}] Archivo seleccionado")
+            self.report(0, "Subiendo archivo")
 
             if await fill_first(page, self.selector("title"), title):
                 self.log(f"[{self.id}] Título: {title}")
@@ -176,15 +188,24 @@ class WebFormUploader(Uploader):
             if not await click_first(page, self.selector("publish")):
                 raise RuntimeError("No se encontró el botón de publicar/subir")
 
-            confirmed = await wait_for_texts(page, self.success_texts(), timeout)
+            self.report(100, "Confirmando")
+            confirmed = await wait_for_texts(
+                page, self.success_texts(), timeout, cancelled=self.is_cancelled
+            )
             if confirmed is None:
                 raise TimeoutError(f"No se confirmó la subida en {int(timeout)} s")
             self.log(f"[{self.id}] Subida confirmada ('{confirmed}')")
             return UploadResult(ok=True)
 
+        except UploadCancelled:
+            raise
         except Exception as exc:
             await self._dump_debug(page, recording)
-            return UploadResult(ok=False, error=f"{type(exc).__name__}: {exc}")
+            return UploadResult(
+                ok=False,
+                error=f"{type(exc).__name__}: {exc}",
+                kind=PERMANENT if isinstance(exc, RuntimeError) else TEMPORARY,
+            )
 
     async def _add_tag(self, page, tag: str) -> bool:
         field = await find_first(page, self.selector("tags"))
