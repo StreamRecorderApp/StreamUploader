@@ -117,6 +117,39 @@ def test_report_counts_done_and_bytes(tmp_path):
     assert queue.stats()["bytes"] == 1000
 
 
+def test_retry_finds_a_video_that_had_been_moved(tmp_path):
+    from core.config_manager import ConfigManager
+    from core.log_buffer import LogBuffer
+    from core.service import UpdaterService
+
+    data = tmp_path / "data"
+    config = ConfigManager(data).load()
+    config.update(
+        {
+            "paths": {
+                "watch_dir": str(tmp_path / "watch"),
+                "uploaded_dir": str(tmp_path / "uploaded"),
+                "failed_dir": str(tmp_path / "failed"),
+            },
+            "settings": {"dry_run": False, "stable_seconds": 0},
+        }
+    )
+    service = UpdaterService(data, LogBuffer())
+    item = recording(tmp_path)
+    service.queue.add(item, ["eporner"])
+    job = service.queue.claim_next_video()[0]
+    service.queue.mark_error(job["id"], "boom", retry=False)
+
+    moved = tmp_path / "failed" / item.path.name
+    moved.parent.mkdir(parents=True)
+    moved.write_bytes(b"x")
+
+    assert service.retry_video(str(item.path)) == 1
+    page = service.queue.videos()
+    assert page["videos"][0]["path"] == str(moved)
+    assert service.queue.stats()["pending"] == 1
+
+
 def test_fingerprint_ignores_renames_and_detects_changes(tmp_path):
     one = tmp_path / "a.mp4"
     two = tmp_path / "b.mp4"

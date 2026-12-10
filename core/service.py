@@ -130,7 +130,36 @@ class UpdaterService:
         return self.control.snapshot()
 
     def retry_video(self, path: str) -> int:
-        return self.queue.retry_path(Path(path))
+        original = Path(path)
+        target = self._locate(original) or original
+        if str(target) != str(original):
+            # Filas antiguas apuntaban a la carpeta de origen aunque el archivo ya
+            # se hubiera movido: se corrige la ruta antes de reintentar.
+            self.queue.repath(original, target)
+            self.log(f"[cola] Ruta corregida: {target}")
+        return self.queue.retry_path(target)
+
+    def _locate(self, path: Path) -> Path | None:
+        """Devuelve el archivo pedido, buscándolo por nombre si se movió de carpeta."""
+        if path.is_file():
+            return path
+        for folder in (self.config.paths["uploaded_dir"], self.config.paths["failed_dir"]):
+            base = Path(folder)
+            if not base.is_dir():
+                continue
+            direct = base / path.name
+            if direct.is_file():
+                return direct
+            try:
+                found = next(
+                    (candidate for candidate in base.rglob(path.name) if candidate.is_file()),
+                    None,
+                )
+            except OSError:
+                found = None
+            if found is not None:
+                return found
+        return None
 
     def skip_video(self, path: str) -> int:
         return self.queue.skip_path(Path(path))
