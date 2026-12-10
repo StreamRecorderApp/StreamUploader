@@ -418,6 +418,14 @@
 
     const timer = setInterval(refresh, 2000);
     const clock = setInterval(() => (nowTick = Date.now()), 1000);
+    // Al volver de la bandeja, la ventana puede traer datos viejos: se refresca ya.
+    const onVisible = () => {
+      if (document.visibilityState === "visible") {
+        nowTick = Date.now();
+        refresh();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisible);
 
     let unlisten: (() => void) | undefined;
     listen<string | null>("engine-status", (event) => {
@@ -427,6 +435,7 @@
     return () => {
       clearInterval(timer);
       clearInterval(clock);
+      document.removeEventListener("visibilitychange", onVisible);
       clearTimeout(searchTimer);
       unlisten?.();
     };
