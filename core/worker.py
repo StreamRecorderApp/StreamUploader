@@ -110,6 +110,8 @@ class UploadWorker:
         while not self.stop.is_set():
             if self.control is not None:
                 await self.control.wait_ready()
+                if self.stop.is_set():
+                    return
             jobs = self.queue.claim_next_video()
             if not jobs:
                 try:
