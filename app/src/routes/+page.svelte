@@ -29,6 +29,7 @@
   let dryRun = $state(true);
   let platformConfig = $state<Record<string, { enabled: boolean; user_data_dir: string }>>({});
   let settingsDirty = $state(false);
+  let configLoaded = $state(false);
   let dirty = $derived(pathsDirty || settingsDirty);
 
   function describe(value: unknown): string {
@@ -55,12 +56,17 @@
     );
     pathsDirty = false;
     settingsDirty = false;
+    configLoaded = true;
   }
 
   async function refresh(): Promise<void> {
     try {
       status = await api.status();
       platforms = await api.platforms();
+      // Al arrancar la ventana puede llegar antes que el motor: se reintenta.
+      if (!configLoaded && !pathsDirty && !settingsDirty) {
+        await loadConfig();
+      }
       queue = await api.queue(filter || undefined);
       logs = await api.logs();
       error = null;
@@ -116,6 +122,8 @@
       pathsDirty = false;
       settingsDirty = false;
       notice = "Cambios guardados.";
+      // Se relee para ver los valores ya resueltos (por ejemplo, rutas vacías con su valor por defecto).
+      await loadConfig();
       await refresh();
     } catch (value) {
       error = describe(value);
@@ -141,9 +149,7 @@
   }
 
   onMount(() => {
-    loadConfig()
-      .then(refresh)
-      .catch((value) => (error = describe(value)));
+    refresh();
 
     const timer = setInterval(refresh, 2000);
 
