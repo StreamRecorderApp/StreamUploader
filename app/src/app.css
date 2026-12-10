@@ -134,3 +134,9 @@ table.t .n { text-align: right; font-variant-numeric: tabular-nums; white-space:
 .pill.wait { color: #ffd38a; background: rgba(242, 178, 69, .12); }
 .pill.ok { color: #9ff0c8; background: rgba(67, 209, 143, .12); }
 .pill.paused { color: var(--faint); background: rgba(255,255,255,.04); }
+
+/* retoques */
+.plats { margin-bottom: 6px; }
+table.t tbody tr:hover { background: rgba(255, 255, 255, .02); }
+.stat strong { line-height: 1.2; }
+
