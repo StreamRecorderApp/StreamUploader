@@ -933,7 +933,7 @@
           </div>
         </div>
 
-        <div class="sec">Aplicación <span class="line"></span></div>
+        <div class="sec">Actualizaciones <span class="line"></span></div>
         <div class="card stack">
           <div class="row between">
             <div>
