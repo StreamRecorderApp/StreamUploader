@@ -1,0 +1,7 @@
+aiohttp>=3.10.0
+pyyaml>=6.0.2
+
+# Subidas por navegador (Eporner).
+# Con browser_channel "msedge" se usa tu Edge instalado; para "chromium":
+#   playwright install chromium
+playwright>=1.49.0

@@ -1,0 +1,79 @@
+# Copia este archivo a config.yaml y ajusta lo que necesites.
+# Las grabaciones de StreamRecorder se llaman "usuario-Plataforma-fecha.mp4",
+# así que StreamUploader entiende el nombre sin configuración extra.
+
+paths:
+  # Carpeta donde StreamRecorder deja los MP4 renderizados.
+  # Vacío = carpeta por defecto del sistema (Videos/StreamRecorder o equivalente).
+  watch_dir: ""
+  # A dónde se mueven las grabaciones ya subidas.
+  uploaded_dir: ""
+  # A dónde se mueven las que fallan definitivamente.
+  failed_dir: ""
+
+settings:
+  # Cada cuántos segundos se revisa la carpeta.
+  poll_seconds: 5
+  # Un archivo se considera terminado si no cambia de tamaño en este tiempo.
+  stable_seconds: 15
+  # Vídeos procesados a la vez. 1 = un vídeo cada vez (sube a todas sus
+  # plataformas y pasa al siguiente). Súbelo solo si quieres varios a la vez.
+  max_parallel_uploads: 1
+  # Reintentos antes de dar una subida por fallida.
+  max_attempts: 3
+  # Modo prueba: no sube nada de verdad, solo apunta la subida como hecha.
+  # Déjalo en true hasta que el subidor de Eporner esté probado.
+  dry_run: true
+  # Borrar el archivo local tras subirlo (si no, se mueve a uploaded_dir).
+  delete_after_upload: false
+
+naming:
+  # Quita la hora del nombre antes de subir:
+  # "modelo-Chaturbate-2026-12-07T21_14_08+01_00" -> "modelo-Chaturbate-2026-12-07"
+  strip_time: true
+  # Si el vídeo está en una subcarpeta, añade su nombre delante cuando no aparezca ya.
+  prefix_folder: true
+  # Alias de modelos (nombre real -> alias). Evita coincidencias por texto, pero
+  # NO evita las retiradas por huella de contenido ni sustituye a tener derechos.
+  aliases:
+    # "ExampleModel": "example_m"
+
+platforms:
+  eporner:
+    enabled: false
+    # Carpeta de un perfil de navegador con la sesión de Eporner ya iniciada.
+    # Inicia sesión a mano una vez en ese perfil y el programa lo reutiliza.
+    user_data_dir: ""
+    # "msedge" usa tu Edge instalado; "chromium" el navegador de Playwright.
+    browser_channel: "msedge"
+    categories: ["Amateur", "Webcam"]
+    extra_tags: ["homemade", "webcam"]
+    # Segundos máximos esperando a que termine la subida del archivo.
+    upload_timeout_seconds: 3600
+    # Marcadores: {model} {platform} {date} {time} {datetime} {filename} {upload_name}
+    title_template: "{upload_name}"
+    description_template: ""
+    tags: []
+
+  xvideos:
+    enabled: false
+    user_data_dir: ""
+    browser_channel: "msedge"
+    title_template: "{upload_name}"
+    description_template: ""
+    tags: []
+    # Si la web cambia, se ajustan los selectores aquí sin tocar el código:
+    # selectors:
+    #   title: "input[name='title']"
+    #   publish: "button[type='submit']"
+    # Y los textos que confirman una subida terminada:
+    # success_texts: ["upload complete", "successfully uploaded"]
+
+  spankbang:
+    enabled: false
+    user_data_dir: ""
+    browser_channel: "msedge"
+    title_template: "{upload_name}"
+    description_template: ""
+    tags: []
+    # Mismas claves que en xvideos: selectors, success_texts, upload_url...

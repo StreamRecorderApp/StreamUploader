@@ -1,0 +1,93 @@
+name: Compilar
+
+# Compila el motor (Python) y la app (Tauri/Windows) y deja el instalador .exe.
+# - Con una etiqueta v*: crea un release en borrador con el .exe dentro.
+# - Manualmente: deja el instalador como artefacto del workflow.
+on:
+  push:
+    tags: ["v*", "[0-9]*"]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Etiqueta del borrador que se quiere rellenar (vacío para un build normal)
+        required: false
+      build_ref:
+        description: Rama o etiqueta que se compila (vacío para el ref del workflow)
+        required: false
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+# Crear el release al etiquetar necesita escribir en el repo
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    name: Windows (x64)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.build_ref || github.ref }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: app/src-tauri
+
+      - name: Dependencias de Python
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pytest pyinstaller
+
+      - name: Pruebas del motor
+        run: python -m pytest -q
+
+      - name: Motor (sidecar) con PyInstaller
+        run: pyinstaller --noconfirm --distpath dist StreamUploaderEngine.spec
+
+      - name: Colocar el motor junto a la app
+        shell: pwsh
+        run: |
+          $triple = (rustc -vV | Select-String '^host: ').ToString().Replace('host: ', '').Trim()
+          New-Item -ItemType Directory -Force app/src-tauri/binaries | Out-Null
+          Copy-Item "dist/StreamUploaderEngine.exe" "app/src-tauri/binaries/StreamUploaderEngine-$triple.exe"
+          Get-ChildItem app/src-tauri/binaries
+
+      - name: Dependencias de la app
+        working-directory: app
+        run: npm ci
+
+      - name: Compilar y publicar
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: app
+          tauriScript: npm run tauri
+          args: --config src-tauri/tauri.ci.conf.json
+          tagName: ${{ (github.ref_type == 'tag' && github.ref_name) || inputs.release_tag }}
+          releaseName: ${{ ((github.ref_type == 'tag' && github.ref_name) || inputs.release_tag) && format('StreamUploader {0}', (github.ref_type == 'tag' && github.ref_name) || inputs.release_tag) || '' }}
+          releaseDraft: true
+          # Una etiqueta con guion (0.2.0-beta.1) es un pre-lanzamiento de prueba
+          prerelease: ${{ contains((github.ref_type == 'tag' && github.ref_name) || inputs.release_tag || '', '-') }}
+
+      - name: Guardar instalador
+        uses: actions/upload-artifact@v4
+        with:
+          name: instalador-windows
+          path: app/src-tauri/target/release/bundle/
+          if-no-files-found: warn

@@ -1,0 +1,24 @@
+# Compilados y empaquetado
+build/
+dist/
+*.exe
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.DS_Store
+
+# Tauri / Node
+app/node_modules/
+app/build/
+app/.svelte-kit/
+app/src-tauri/target/
+app/src-tauri/binaries/
+app/src-tauri/gen/
+
+# Datos de ejecución y personales (no se suben)
+config.yaml
+uploads.sqlite3
+uploads.sqlite3-*
+logs/
+*.log
