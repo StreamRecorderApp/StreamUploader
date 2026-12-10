@@ -18,6 +18,7 @@
   let logs = $state<string[]>([]);
   let filter = $state("");
   let error = $state<string | null>(null);
+  let failures = $state(0);
   let notice = $state<string | null>(null);
 
   let paths = $state<Record<PathField, string>>({
@@ -71,9 +72,14 @@
       }
       queue = await api.queue(filter || undefined);
       logs = await api.logs();
+      failures = 0;
       error = null;
     } catch (value) {
-      error = describe(value);
+      failures += 1;
+      // Al reiniciar el motor hay un hueco de unos segundos: solo se avisa si persiste.
+      if (failures >= 3) {
+        error = describe(value);
+      }
     }
   }
 
