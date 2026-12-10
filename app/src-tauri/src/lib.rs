@@ -207,7 +207,10 @@ fn start_engine(app: &AppHandle) {
                         let state = handle.state::<AppState>();
                         state.engine_running.store(false, Ordering::SeqCst);
                         *state.child.lock().unwrap() = None;
-                        if !state.quitting.load(Ordering::SeqCst) {
+                        // Al reiniciar o salir a propósito el cierre es normal: no es un fallo.
+                        if !state.quitting.load(Ordering::SeqCst)
+                            && !state.restarting.load(Ordering::SeqCst)
+                        {
                             set_engine_error(
                                 &handle,
                                 Some(format!(
